@@ -1,30 +1,35 @@
 let currentCapture = false;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type !== "SAVE_FULL_PAGE") return;
+  if (message?.type !== "SAVE_FULL_PAGE" && message?.type !== "SAVE_MESSAGES") return;
   if (currentCapture) {
     sendResponse({ ok: false, error: "A capture is already running." });
     return;
   }
   currentCapture = true;
-  createPdf(message.tabId, message.title)
+  createPdf(message.tabId, message.title, message.type === "SAVE_MESSAGES" ? "messages" : "page")
     .then(() => sendResponse({ ok: true }))
     .catch(error => sendResponse({ ok: false, error: error?.message || String(error) }))
     .finally(() => { currentCapture = false; });
   return true;
 });
 
-async function createPdf(tabId, title) {
+async function createPdf(tabId, title, mode = "page") {
   const tab = await chrome.tabs.get(tabId);
   if (!tab.url || !/^https?:/i.test(tab.url)) {
     throw new Error("This page can't be captured. Try a regular website (not a Chrome internal page or extension page).");
   }
 
-  // Scroll the document to trigger images and other lazy-loaded content.
   await chrome.scripting.executeScript({
     target: { tabId },
-    files: ["capture.js"]
+    func: value => {
+      window.__fullPagePdfMode = value;
+      window.__fullPagePdfCaptureDone = false;
+      window.__fullPagePdfCaptureError = null;
+    },
+    args: [mode]
   });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["capture.js"] });
 
   // File injection itself doesn't wait for the async scroll routine.
   // Wait for its explicit completion flag before asking Chrome to print.
@@ -41,6 +46,11 @@ async function createPdf(tabId, title) {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   if (!captureFinished) throw new Error("Page preparation timed out. Try again on a shorter page.");
+  const prep = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => ({ error: window.__fullPagePdfCaptureError })
+  });
+  if (prep?.[0]?.result?.error) throw new Error(prep[0].result.error);
 
   const target = { tabId };
   await chrome.debugger.attach(target, "1.3");
@@ -64,6 +74,17 @@ async function createPdf(tabId, title) {
   }
 
   if (!pdfData) throw new Error("Chrome didn't return PDF data.");
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      for (const item of (window.__fullPagePdfRestoreStyles || []).reverse()) {
+        if (item.style === null) item.el.removeAttribute("style");
+        else item.el.setAttribute("style", item.style);
+      }
+      delete window.__fullPagePdfRestoreStyles;
+    }
+  });
 
   // An offscreen document turns the PDF into a Blob so large pages don't need
   // to be placed inside a huge data: URL.
