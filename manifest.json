@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "FullPage PDF",
+  "version": "1.0.0",
+  "description": "Save the complete current webpage as a searchable, selectable PDF.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "debugger",
+    "downloads",
+    "offscreen"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Save full page as PDF"
+  }
+}

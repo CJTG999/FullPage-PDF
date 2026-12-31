@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FullPage PDF</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { width: 300px; margin: 0; padding: 18px; color: #e9e9ef; background: #17171c; font: 14px/1.45 system-ui, sans-serif; }
+    h1 { margin: 0 0 5px; font-size: 18px; }
+    p { margin: 0 0 15px; color: #a8a8b3; }
+    button { width: 100%; border: 0; border-radius: 9px; padding: 11px 14px; color: white; background: #5865f2; font: 600 14px system-ui; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: wait; }
+    #status { min-height: 36px; margin-top: 12px; color: #c8c8d2; font-size: 12px; overflow-wrap: anywhere; }
+    .note { margin-top: 12px; font-size: 11px; color: #858591; }
+  </style>
+</head>
+<body>
+  <h1>FullPage PDF</h1>
+  <p>Save the entire page as a searchable PDF.</p>
+  <button id="save">Save full page</button>
+  <div id="status" role="status">Ready when you are.</div>
+  <div class="note">The page may briefly scroll while images and lazy-loaded content are collected.</div>
+  <script src="popup.js"></script>
+</body>
+</html>
