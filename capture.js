@@ -7,30 +7,40 @@
   const originalWindowX = window.scrollX;
   const originalWindowY = window.scrollY;
 
-  // Find the main independently-scrollable content area. Discord's message
-  // history is inside a nested scroller, so scrolling window alone misses it.
-  function findMainScroller() {
-    const all = [...document.querySelectorAll("body, body *")];
-    const candidates = all.filter(el => {
-      if (!(el instanceof HTMLElement)) return false;
-      const style = getComputedStyle(el);
-      const overflow = style.overflowY;
-      return el.scrollHeight > el.clientHeight + 120 &&
-        el.clientHeight > 180 &&
-        (overflow === "auto" || overflow === "scroll" || el.scrollHeight > el.clientHeight);
-    });
+  function isScrollable(el) {
+    if (!(el instanceof HTMLElement)) return false;
+    const style = getComputedStyle(el);
+    return el.scrollHeight > el.clientHeight + 80 &&
+      el.clientHeight > 120 &&
+      /(auto|scroll|overlay)/.test(style.overflowY);
+  }
 
-    // Prefer the largest visible content scroller, rather than small menus,
-    // sidebars, or the member list. Discord's chat scroller is usually wide.
-    const visible = candidates.map(el => {
-      const rect = el.getBoundingClientRect();
-      const area = Math.max(0, rect.width) * Math.max(0, rect.height);
-      const widthFactor = rect.width / Math.max(1, window.innerWidth);
-      return { el, score: area * widthFactor * Math.log2(el.scrollHeight + 1) };
-    }).filter(x => x.el.getBoundingClientRect().width > window.innerWidth * 0.25)
+  function findDiscordScroller() {
+    const messageList = document.querySelector('[data-list-id="chat-messages"]');
+    if (!messageList) return null;
+    let el = messageList.parentElement;
+    while (el && el !== document.body) {
+      if (isScrollable(el)) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function findMainScroller() {
+    const discordScroller = findDiscordScroller();
+    if (discordScroller) return discordScroller;
+
+    const candidates = [...document.querySelectorAll("body, body *")]
+      .filter(isScrollable)
+      .map(el => {
+        const rect = el.getBoundingClientRect();
+        const area = Math.max(0, rect.width) * Math.max(0, rect.height);
+        return { el, score: area * Math.log2(el.scrollHeight + 1) };
+      })
+      .filter(x => x.el.getBoundingClientRect().width > window.innerWidth * 0.25)
       .sort((a, b) => b.score - a.score);
 
-    return visible[0]?.el || null;
+    return candidates[0]?.el || null;
   }
 
   let scroller = null;
@@ -38,47 +48,83 @@
   let originalScrollLeft = 0;
 
   try {
-    await wait(300);
+    await wait(500);
     scroller = findMainScroller();
-
-    const getHeight = () => scroller
-      ? scroller.scrollHeight
-      : Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
 
     if (scroller) {
       originalScrollTop = scroller.scrollTop;
       originalScrollLeft = scroller.scrollLeft;
     }
 
-    let previousHeight = 0;
-    let stablePasses = 0;
+    const isDiscord = Boolean(document.querySelector('[data-list-id="chat-messages"]'));
 
-    // Walk the selected scroll area to trigger lazy loading / infinite history.
-    // Re-measure after each pass because feeds can grow while scrolling.
-    for (let pass = 0; pass < 160; pass++) {
-      const height = getHeight();
-      const viewport = scroller ? scroller.clientHeight : window.innerHeight;
-      const step = Math.max(300, Math.floor(viewport * 0.72));
+    if (isDiscord && scroller) {
+      // Discord loads older messages when the chat scroller approaches its
+      // upper edge. Start at the current position and walk upward gradually.
+      // Jumping to scrollTop=0 and then back down can trigger only one load.
+      let unchangedAtTop = 0;
+      let previousTop = Number.NaN;
 
-      for (let y = 0; y < height; y += step) {
-        if (scroller && scroller.isConnected) {
-          scroller.scrollTop = y;
-          scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
-        } else {
-          window.scrollTo(0, y);
+      for (let pass = 0; pass < 240; pass++) {
+        if (!scroller.isConnected) {
+          scroller = findDiscordScroller();
+          if (!scroller) break;
         }
-        await wait(140);
+
+        const before = scroller.scrollTop;
+        const step = Math.max(240, Math.floor(scroller.clientHeight * 0.65));
+        scroller.scrollTo({ top: Math.max(0, before - step), behavior: "instant" });
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+        await wait(650);
+
+        const after = scroller.scrollTop;
+        if (after <= 2 && Math.abs(after - before) < 2) {
+          unchangedAtTop++;
+        } else {
+          unchangedAtTop = 0;
+        }
+
+        // Give Discord time to fetch older history after reaching the top.
+        if (after <= 2) {
+          await wait(900);
+          if (scroller.scrollTop <= 2 && previousTop === scroller.scrollTop) {
+            unchangedAtTop++;
+          }
+          previousTop = scroller.scrollTop;
+          if (unchangedAtTop >= 4) break;
+        }
       }
+    } else {
+      // For ordinary pages, visit each vertical section to trigger lazy assets.
+      let lastHeight = 0;
+      let stablePasses = 0;
+      for (let pass = 0; pass < 8; pass++) {
+        const height = scroller
+          ? scroller.scrollHeight
+          : Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
+        const viewport = scroller ? scroller.clientHeight : window.innerHeight;
+        const step = Math.max(300, Math.floor(viewport * 0.72));
 
-      await wait(450);
-      const nextHeight = getHeight();
-      if (nextHeight <= previousHeight) stablePasses++;
-      else stablePasses = 0;
-      previousHeight = nextHeight;
-      if (stablePasses >= 2) break;
+        for (let y = 0; y <= height; y += step) {
+          if (scroller?.isConnected) {
+            scroller.scrollTo({ top: y, behavior: "instant" });
+            scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+          } else {
+            window.scrollTo(0, y);
+          }
+          await wait(180);
+        }
 
-      // The page may replace its scroller during navigation or re-rendering.
-      if (!scroller?.isConnected) scroller = findMainScroller();
+        await wait(500);
+        const nextHeight = scroller?.isConnected
+          ? scroller.scrollHeight
+          : Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
+        if (nextHeight <= lastHeight) stablePasses++;
+        else stablePasses = 0;
+        lastHeight = nextHeight;
+        if (stablePasses >= 2) break;
+        if (!scroller?.isConnected) scroller = findMainScroller();
+      }
     }
   } finally {
     if (scroller?.isConnected) {
