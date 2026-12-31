@@ -37,10 +37,8 @@
       parent = parent.parentElement;
     }
 
-    for (const msg of messages) {
-      msg.style.breakInside = "avoid";
-      msg.style.pageBreakInside = "avoid";
-    }
+    for (const msg of messages) setTemporaryStyle(msg, { breakInside: "avoid", pageBreakInside: "avoid" });
+    window.__fullPagePdfRestoreStyles = changedStyles;
     window.__fullPagePdfMessageCount = messages.length;
   }
 
